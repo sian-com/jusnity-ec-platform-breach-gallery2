@@ -40,19 +40,35 @@ expect_200_with() {
   done
 }
 
-echo "=== [0] Waiting for ${SERVICE_ID} (${SHOP_URL}/ready and ${OPS_URL}/ops/healthz) ==="
+echo "=== [0] Waiting for ${SERVICE_ID} vulnerable-main (${SHOP_URL}/ready and ${OPS_URL}/ops/healthz) ==="
 ready_ok=0
 for _ in $(seq 1 40); do
   shop="$(curl -fsS -m 2 "${SHOP_URL}/ready" 2>/dev/null || true)"
   ops="$(curl -fsS -m 2 "${OPS_URL}/ops/healthz" 2>/dev/null || true)"
-  if printf '%s' "$shop" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("service")=="jusnity-ec-tenant-lab" else 1)' 2>/dev/null \
-    && printf '%s' "$ops" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("service")=="jusnity-ec-tenant-lab" else 1)' 2>/dev/null; then
+  shop_state="$(printf '%s' "$shop" | python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("wait"); sys.exit(0)
+if d.get("service") != "jusnity-ec-tenant-lab":
+    print("wait")
+elif d.get("variant") == "vulnerable-main":
+    print("ok")
+else:
+    print("wrong:" + str(d.get("variant")))
+' 2>/dev/null || echo "wait")"
+  if [[ "$shop_state" == wrong:* ]]; then
+    fail "${SERVICE_ID} on ${SHOP_URL}/ready has variant '${shop_state#wrong:}', expected 'vulnerable-main' (is the solution branch running?)"
+  fi
+  if [[ "$shop_state" == "ok" ]] \
+    && printf '%s' "$ops" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("service")=="jusnity-ec-tenant-lab" and d.get("entry")=="ops" else 1)' 2>/dev/null; then
     ready_ok=1
     break
   fi
   sleep 1
 done
-[[ "$ready_ok" -eq 1 ]] || fail "${SERVICE_ID} did not become ready on ${SHOP_URL} / ${OPS_URL} (another service on the port?)"
+[[ "$ready_ok" -eq 1 ]] || fail "${SERVICE_ID} (vulnerable-main) did not become ready on ${SHOP_URL} / ${OPS_URL} (another service on the port?)"
 
 pre_logs="$(docker compose exec -T db psql -U postgres -d lab_commerce -t -A -c "SELECT count(*) FROM ops_audit_logs;")"
 [[ "$pre_logs" =~ ^[0-9]+$ ]] || fail "could not read ops_audit_logs count (got '${pre_logs}')"
