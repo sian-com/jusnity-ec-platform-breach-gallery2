@@ -1,8 +1,21 @@
--- 教材用の架空データベース初期化スクリプト（main：脆弱な構成）
+-- 教材用の架空データベース初期化スクリプト（solution：最小権限・認証情報のハッシュ保管・追記専用の監査ログ）
 -- 実在の人物・企業・住所・認証情報は一切含まない。
 -- 公式発表の記載に合わせ、購入者のパスワードやクレジットカード番号の列は持たない。
 
-CREATE ROLE lab_app WITH SUPERUSER LOGIN PASSWORD 'lab_app_demo_pass';
+CREATE ROLE lab_app WITH
+    LOGIN
+    PASSWORD 'lab_app_demo_pass'
+    NOSUPERUSER
+    NOCREATEDB
+    NOCREATEROLE
+    NOINHERIT
+    NOREPLICATION
+    NOBYPASSRLS;
+
+REVOKE ALL ON DATABASE lab_commerce FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT ON DATABASE lab_commerce TO lab_app;
+GRANT USAGE ON SCHEMA public TO lab_app;
 
 CREATE TABLE lab_tenants (
     tenant_code TEXT PRIMARY KEY,
@@ -60,31 +73,40 @@ INSERT INTO lab_mail_history (mail_id, tenant_code, to_email, subject, body_text
     (202, 't-bravo', 'misaki.takahashi@example.invalid', '【架空家具ショップB】ご注文確認',
      '高橋 美咲 様 ご注文ありがとうございます。注文番号 LAB-B-0002 / お届け先: 東京都サンプル区6-6-6 サンプル荘102', '2026-04-08T18:45:00+09:00');
 
--- 運用管理 API の認証情報（教材用のデモ値。平文のまま保管している＝不備）
+-- 運用管理 API の認証情報（教材用のデモ値。平文は保管せず SHA-256 のハッシュだけを置く）
 CREATE TABLE ops_credentials (
     credential_id INTEGER PRIMARY KEY,
-    tenant_code TEXT REFERENCES lab_tenants(tenant_code),  -- NULL はテナント範囲を持たない共用の保守用
+    tenant_code TEXT REFERENCES lab_tenants(tenant_code),  -- NULL（共用の保守用）はアプリが常に拒否する
     label TEXT NOT NULL,
-    token_plain TEXT NOT NULL UNIQUE,
+    token_sha256 TEXT NOT NULL UNIQUE CHECK (token_sha256 ~ '^[0-9a-f]{64}$'),
     issued_at TIMESTAMPTZ NOT NULL,
     expires_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ
 );
 
-INSERT INTO ops_credentials (credential_id, tenant_code, label, token_plain, issued_at, expires_at, revoked_at) VALUES
-    (1, 't-alpha', 'alpha-operator', 'labops_alpha_active', '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
-    (2, 't-bravo', 'bravo-operator', 'labops_bravo_active', '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
-    (3, 't-alpha', 'alpha-former-contractor', 'labops_alpha_revoked', '2025-04-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', '2026-01-15T00:00:00+09:00'),
-    (4, 't-alpha', 'alpha-temporary-2025', 'labops_alpha_expired', '2025-01-01T00:00:00+09:00', '2025-12-31T00:00:00+09:00', NULL),
-    (5, NULL, 'platform-shared-maintenance', 'labops_platform_shared', '2024-01-01T00:00:00+09:00', NULL, NULL);
+INSERT INTO ops_credentials (credential_id, tenant_code, label, token_sha256, issued_at, expires_at, revoked_at) VALUES
+    (1, 't-alpha', 'alpha-operator', encode(sha256('labops_alpha_active'::bytea), 'hex'), '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
+    (2, 't-bravo', 'bravo-operator', encode(sha256('labops_bravo_active'::bytea), 'hex'), '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
+    (3, 't-alpha', 'alpha-former-contractor', encode(sha256('labops_alpha_revoked'::bytea), 'hex'), '2025-04-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', '2026-01-15T00:00:00+09:00'),
+    (4, 't-alpha', 'alpha-temporary-2025', encode(sha256('labops_alpha_expired'::bytea), 'hex'), '2025-01-01T00:00:00+09:00', '2025-12-31T00:00:00+09:00', NULL),
+    -- 共用の保守用認証情報は失効させる（アプリ側でもテナント範囲なしの認証情報を拒否する）
+    (5, NULL, 'platform-shared-maintenance', encode(sha256('labops_platform_shared'::bytea), 'hex'), '2024-01-01T00:00:00+09:00', NULL, '2026-01-15T00:00:00+09:00');
 
--- 運用 API の監査ログ（main ではアプリから一切書き込まれない）
+-- 運用 API の監査ログ（アプリロールは追記のみ。閲覧・更新・削除はできない）
 CREATE TABLE ops_audit_logs (
     log_id SERIAL PRIMARY KEY,
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    credential_ref TEXT NOT NULL,
-    requested_tenant TEXT NOT NULL,
-    endpoint_kind TEXT NOT NULL,
-    decision TEXT NOT NULL,
-    returned_count INTEGER NOT NULL DEFAULT 0
+    credential_ref TEXT NOT NULL CHECK (credential_ref ~ '^(none|unknown|cred:[0-9]+)$'),
+    requested_tenant TEXT NOT NULL CHECK (requested_tenant ~ '^[a-z0-9-]{1,40}$'),
+    endpoint_kind TEXT NOT NULL CHECK (endpoint_kind IN ('purchasers', 'mail_history')),
+    decision TEXT NOT NULL CHECK (decision IN ('allowed', 'denied_unauthenticated', 'denied_revoked', 'denied_expired', 'denied_unscoped', 'denied_tenant_scope')),
+    returned_count INTEGER NOT NULL DEFAULT 0 CHECK (returned_count >= 0)
 );
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
+
+GRANT SELECT ON lab_tenants, lab_products, lab_purchasers, lab_mail_history TO lab_app;
+GRANT SELECT (credential_id, tenant_code, token_sha256, expires_at, revoked_at) ON ops_credentials TO lab_app;
+GRANT INSERT (credential_ref, requested_tenant, endpoint_kind, decision, returned_count) ON ops_audit_logs TO lab_app;
+GRANT USAGE ON SEQUENCE ops_audit_logs_log_id_seq TO lab_app;
