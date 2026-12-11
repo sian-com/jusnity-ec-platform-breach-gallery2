@@ -112,12 +112,12 @@ def authenticate_ops(conn, authorization: Optional[str]) -> tuple[Optional[dict]
         return None, "unknown", "denied_unauthenticated"
     ref = f"cred:{cred['credential_id']}"
     # [L2-LIFECYCLE-BEGIN]
+    if cred["tenant_code"] is None:
+        return None, ref, "denied_unscoped"
     if cred["is_revoked"]:
         return None, ref, "denied_revoked"
     if cred["is_expired"]:
         return None, ref, "denied_expired"
-    if cred["tenant_code"] is None:
-        return None, ref, "denied_unscoped"
     # [L2-LIFECYCLE-END]
     return cred, ref, "allowed"
 

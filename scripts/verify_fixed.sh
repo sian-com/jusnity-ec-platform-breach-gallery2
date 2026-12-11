@@ -223,8 +223,8 @@ expected = [
     ("unknown", "t-alpha", "purchasers", "denied_unauthenticated", 0),
     ("cred:3", "t-alpha", "purchasers", "denied_revoked", 0),
     ("cred:4", "t-alpha", "purchasers", "denied_expired", 0),
-    ("cred:5", "t-alpha", "purchasers", "denied_revoked", 0),
-    ("cred:5", "t-bravo", "mail_history", "denied_revoked", 0),
+    ("cred:5", "t-alpha", "purchasers", "denied_unscoped", 0),
+    ("cred:5", "t-bravo", "mail_history", "denied_unscoped", 0),
 ]
 actual = [(r["credential_ref"], r["requested_tenant"], r["endpoint_kind"], r["decision"], r["returned_count"]) for r in rows]
 if actual != expected:

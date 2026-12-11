@@ -84,13 +84,14 @@ CREATE TABLE ops_credentials (
     revoked_at TIMESTAMPTZ
 );
 
+-- 事前計算済みの SHA-256（小文字64桁 hex）。SQL ファイルおよび DB のどちらにも平文トークンを置かない。
 INSERT INTO ops_credentials (credential_id, tenant_code, label, token_sha256, issued_at, expires_at, revoked_at) VALUES
-    (1, 't-alpha', 'alpha-operator', encode(sha256('labops_alpha_active'::bytea), 'hex'), '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
-    (2, 't-bravo', 'bravo-operator', encode(sha256('labops_bravo_active'::bytea), 'hex'), '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
-    (3, 't-alpha', 'alpha-former-contractor', encode(sha256('labops_alpha_revoked'::bytea), 'hex'), '2025-04-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', '2026-01-15T00:00:00+09:00'),
-    (4, 't-alpha', 'alpha-temporary-2025', encode(sha256('labops_alpha_expired'::bytea), 'hex'), '2025-01-01T00:00:00+09:00', '2025-12-31T00:00:00+09:00', NULL),
-    -- 共用の保守用認証情報は失効させる（アプリ側でもテナント範囲なしの認証情報を拒否する）
-    (5, NULL, 'platform-shared-maintenance', encode(sha256('labops_platform_shared'::bytea), 'hex'), '2024-01-01T00:00:00+09:00', NULL, '2026-01-15T00:00:00+09:00');
+    (1, 't-alpha', 'alpha-operator', 'b4c7741a0a92ed4ab9c7be570a4d5e086914799116eaf4990a2f69829f5c79b4', '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
+    (2, 't-bravo', 'bravo-operator', '6fe16176865a3ef95cd57e98206d3a6bcedcb879fde7c7fb5f36530edf36d5f7', '2026-01-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', NULL),
+    (3, 't-alpha', 'alpha-former-contractor', 'd8bbf81ac482791078b3721496be60abdab8271500c39180754414d36f2fc2df', '2025-04-01T00:00:00+09:00', '2099-12-31T00:00:00+09:00', '2026-01-15T00:00:00+09:00'),
+    (4, 't-alpha', 'alpha-temporary-2025', '503887146190badfe3bdaa6f267e83478d7db52f56a89a372f2ea83c46c5355a', '2025-01-01T00:00:00+09:00', '2025-12-31T00:00:00+09:00', NULL),
+    -- 共用の保守用認証情報は失効させる（アプリ側でもテナント範囲なしの認証情報を優先して拒否する）
+    (5, NULL, 'platform-shared-maintenance', '05c36d0ea74088c14cce9dd323bab201718897e2ee87e3af5132dd00a59bc8ea', '2024-01-01T00:00:00+09:00', NULL, '2026-01-15T00:00:00+09:00');
 
 -- 運用 API の監査ログ（アプリロールは追記のみ。閲覧・更新・削除はできない）
 CREATE TABLE ops_audit_logs (
